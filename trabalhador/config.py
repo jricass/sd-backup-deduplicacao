@@ -2,7 +2,7 @@
 Configuração do serviço de trabalho.
 
 Tudo vem de variáveis de ambiente, que o script de implantação grava em
-/etc/sd-notas.env na instância. Nenhuma senha fica no código: a senha do
+/etc/sd-backup.env na instância. Nenhuma senha fica no código: a senha do
 banco é lida do AWS SSM Parameter Store, usando o papel da instância (LabRole).
 """
 import os

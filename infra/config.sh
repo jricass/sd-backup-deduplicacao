@@ -17,7 +17,7 @@ TIPO_EC2="t3.micro"
 TIPO_RDS="db.t3.micro"
 
 # Como o banco é replicado:
-#   replica = primário na zona a + réplica de leitura na zona b (o relatório lê da réplica)
+#   replica = primário na zona a + réplica de leitura na zona b (o painel lê da réplica)
 #   multiaz = primário com cópia em espera em outra zona (failover automático)
 REPLICACAO="${REPLICACAO:-replica}"
 

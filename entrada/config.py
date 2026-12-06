@@ -2,7 +2,7 @@
 Configuração do serviço de entrada.
 
 Tudo vem de variáveis de ambiente, que o script de implantação grava em
-/etc/sd-notas.env na instância. Nenhuma senha fica no código: a senha do
+/etc/sd-backup.env na instância. Nenhuma senha fica no código: a senha do
 banco é lida do AWS SSM Parameter Store, usando o papel da instância (LabRole).
 """
 import os
@@ -18,7 +18,7 @@ REGIAO = os.environ.get("REGIAO", "us-east-1")
 FILA_URL = os.environ.get("FILA_URL", "")
 BUCKET = os.environ.get("BUCKET", "")
 DB_HOST = os.environ.get("DB_HOST", "localhost")  # primário: escritas e leituras que precisam do dado mais recente
-DB_HOST_REPLICA = os.environ.get("DB_HOST_REPLICA") or DB_HOST  # réplica de leitura: relatório (pode vir atrasado)
+DB_HOST_REPLICA = os.environ.get("DB_HOST_REPLICA") or DB_HOST  # réplica de leitura: painel (pode vir atrasado)
 ARQUIVOS_POR_LOTE = int(os.environ.get("ARQUIVOS_POR_LOTE", "2"))
 DB_NOME = os.environ.get("DB_NOME", "backup")
 DB_USUARIO = os.environ.get("DB_USUARIO", "admin")

@@ -34,7 +34,7 @@ usuário ──REST──> serviço de entrada ──SQS──> trabalhador (zon
 | `cliente/` | Cliente de teste (prazo de espera, novas tentativas, chave de idempotência) |
 | `gerador/` | Gera uma pasta pequena de teste no PC |
 | `infra/` | Scripts de implantação e remoção (AWS CLI) |
-| `docs/` | Documento de arquitetura |
+| `docs/` | Documento de arquitetura (`arquitetura.pdf`), com tempos, teste de falha e custo |
 
 ## Como implantar
 

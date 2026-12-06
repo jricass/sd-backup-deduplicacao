@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Documento de arquitetura - Cópia de segurança com deduplicação</title>
+<style>
+  @page { size: A4; margin: 18mm 17mm 18mm 17mm; }
+  body { font-family: "Liberation Sans", "DejaVu Sans", Arial, sans-serif; font-size: 10.5pt; line-height: 1.38; color: #1d1d1f; }
+  h1 { font-size: 19pt; margin: 0 0 2mm; }
+  h2 { font-size: 13pt; margin: 6mm 0 2mm; padding-bottom: 1mm; border-bottom: 1.5px solid #2f5d8a; color: #1f4467; break-after: avoid; }
+  h3 { font-size: 11pt; margin: 4mm 0 1.5mm; break-after: avoid; }
+  p { margin: 0 0 2.2mm; }
+  .sub { color: #555; margin-bottom: 5mm; }
+  table { border-collapse: collapse; width: 100%; margin: 1.5mm 0 3mm; font-size: 9.2pt; break-inside: avoid; }
+  th, td { border: 1px solid #b9c3cc; padding: 1.4mm 1.8mm; vertical-align: top; text-align: left; }
+  th { background: #e8eef4; }
+  .p { background: #fff3a8; padding: 0 1mm; border-radius: 2px; }
+  code { font-family: "DejaVu Sans Mono", monospace; font-size: 8.8pt; background: #f2f4f6; padding: 0 1mm; }
+  ul { margin: 0 0 2.5mm 5mm; padding-left: 3mm; }
+  li { margin-bottom: 0.8mm; }
+  figure { margin: 2mm 0 3mm; break-inside: avoid; }
+  figcaption { font-size: 8.8pt; color: #555; text-align: center; margin-top: 1mm; }
+  .nota { font-size: 8.8pt; color: #555; }
+</style>
+</head>
+<body>
+
+<h1>Cópia de segurança com deduplicação na nuvem</h1>
+<div class="sub">Sistemas Distribuídos e Paralelos · CESUPA 2026.2 · Prof. Fábio Araújo · Tema E<br>
+Equipe: João Ricardo Silva de Almeida, Felipe Gabriel Souza Liborio e Gabriel Coelho Goes<br>Repositório: https://github.com/jricass/sd-backup-deduplicacao</div>
+
+<h2>1. Tema</h2>
+<p><b>O que o sistema faz.</b> Recebe pastas de arquivos para cópia de segurança e guarda no Amazon S3 só os blocos que ainda não existem. Cada arquivo é lido em blocos de 4 MB; cada bloco é identificado pelo seu hash SHA-256. Se o hash já está no índice de blocos, o bloco não é gravado de novo. Para cada arquivo fica registrado o manifesto (a lista ordenada dos hashes), que permite remontá-lo.</p>
+<p><b>Quem usa.</b> Uma empresa que faz cópias de segurança periódicas das pastas de trabalho, em que boa parte do conteúdo se repete entre arquivos e entre uma cópia e a seguinte.</p>
+<p><b>Requisito principal.</b> Copiar uma pasta de 2 GB sem que o usuário fique esperando: a resposta ao pedido chega em menos de 2 segundos com um número de acompanhamento, e a cópia continua mesmo se uma instância de trabalho falhar no meio. Nenhum bloco pode ser guardado duas vezes, por isso o índice de blocos consultado antes de gravar precisa estar sempre atualizado.</p>
+
+<h2>2. Arquitetura</h2>
+<figure>
+<svg viewBox="0 0 760 330" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="Liberation Sans, Arial" font-size="12">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker></defs>
+  <rect x="150" y="10" width="600" height="122" rx="8" fill="#eef5fb" stroke="#8fb3d1" stroke-dasharray="5 4"/>
+  <text x="160" y="28" fill="#2f5d8a" font-weight="bold">Zona us-east-1a</text>
+  <rect x="470" y="205" width="280" height="115" rx="8" fill="#f3f8ee" stroke="#9cc08a" stroke-dasharray="5 4"/>
+  <text x="480" y="221" fill="#4c7a35" font-weight="bold">Zona us-east-1b</text>
+  <rect x="10" y="135" width="110" height="60" rx="8" fill="#fff" stroke="#333"/>
+  <text x="65" y="160" text-anchor="middle" font-weight="bold">Usuário</text>
+  <text x="65" y="177" text-anchor="middle" font-size="10.5">cliente.py</text>
+  <rect x="175" y="45" width="140" height="60" rx="8" fill="#fff" stroke="#2f5d8a" stroke-width="1.6"/>
+  <text x="245" y="70" text-anchor="middle" font-weight="bold">Serviço de entrada</text>
+  <text x="245" y="87" text-anchor="middle" font-size="10.5">EC2 · Flask</text>
+  <rect x="345" y="140" width="110" height="50" rx="8" fill="#fff7e6" stroke="#c98a12" stroke-width="1.6"/>
+  <text x="400" y="162" text-anchor="middle" font-weight="bold">Fila SQS</text>
+  <text x="400" y="178" text-anchor="middle" font-size="10.5">lotes de 2 arquivos</text>
+  <rect x="490" y="45" width="130" height="60" rx="8" fill="#fff" stroke="#2f5d8a" stroke-width="1.6"/>
+  <text x="555" y="70" text-anchor="middle" font-weight="bold">Trabalhador A</text>
+  <text x="555" y="87" text-anchor="middle" font-size="10.5">EC2 · hash paralelo</text>
+  <rect x="490" y="235" width="130" height="60" rx="8" fill="#fff" stroke="#4c7a35" stroke-width="1.6"/>
+  <text x="555" y="260" text-anchor="middle" font-weight="bold">Trabalhador B</text>
+  <text x="555" y="277" text-anchor="middle" font-size="10.5">EC2 · hash paralelo</text>
+  <rect x="640" y="45" width="100" height="60" rx="8" fill="#fff" stroke="#7a3b8f" stroke-width="1.6"/>
+  <text x="690" y="66" text-anchor="middle" font-weight="bold">RDS primário</text>
+  <text x="690" y="82" text-anchor="middle" font-size="10.5">MySQL</text>
+  <text x="690" y="96" text-anchor="middle" font-size="10.5">índice de blocos</text>
+  <rect x="640" y="235" width="100" height="60" rx="8" fill="#fff" stroke="#7a3b8f" stroke-width="1.6"/>
+  <text x="690" y="260" text-anchor="middle" font-weight="bold">RDS réplica</text>
+  <text x="690" y="277" text-anchor="middle" font-size="10.5">só leitura</text>
+  <rect x="175" y="225" width="140" height="60" rx="8" fill="#fff" stroke="#c98a12" stroke-width="1.6"/>
+  <text x="245" y="246" text-anchor="middle" font-weight="bold">S3</text>
+  <text x="245" y="262" text-anchor="middle" font-size="10.5">pastas/ e blocos/</text>
+  <text x="245" y="277" text-anchor="middle" font-size="10.5">regional (3+ zonas)</text>
+  <path d="M120,155 L172,85" stroke="#333" marker-end="url(#a)" fill="none"/>
+  <text x="105" y="112" font-size="10.5">REST/HTTP</text>
+  <path d="M290,105 L355,140" stroke="#333" marker-end="url(#a)" fill="none"/>
+  <text x="318" y="116" font-size="10.5">SQS</text>
+  <path d="M455,152 L492,100" stroke="#333" marker-end="url(#a)" fill="none"/>
+  <path d="M455,178 L492,240" stroke="#333" marker-end="url(#a)" fill="none"/>
+  <text x="462" y="200" font-size="10.5">lotes</text>
+  <path d="M245,105 L245,222" stroke="#333" marker-end="url(#a)" fill="none"/>
+  <text x="250" y="160" font-size="10.5">lista a pasta</text>
+  <path d="M490,268 L318,258" stroke="#999" stroke-dasharray="4 3" marker-end="url(#a)" fill="none"/>
+  <path d="M490,90 L318,240" stroke="#999" stroke-dasharray="4 3" marker-end="url(#a)" fill="none"/>
+  <text x="340" y="290" font-size="10.5" fill="#666">lê arquivos, grava blocos novos</text>
+  <path d="M620,70 L637,70" stroke="#333" marker-end="url(#a)" fill="none"/>
+  <path d="M620,260 Q635,160 645,108" stroke="#333" marker-end="url(#a)" fill="none"/>
+  <text x="590" y="160" font-size="10.5">MySQL</text>
+  <path d="M690,105 L690,232" stroke="#7a3b8f" stroke-width="1.6" marker-end="url(#a)" fill="none"/>
+  <text x="696" y="165" font-size="10.5" fill="#7a3b8f">replicação</text>
+  <path d="M315,60 C450,5 560,5 650,45" stroke="#333" marker-end="url(#a)" fill="none"/>
+  <text x="430" y="22" font-size="10.5">MySQL (situação: primário)</text>
+  <path d="M315,90 C420,135 560,190 640,250" stroke="#999" stroke-dasharray="2 3" marker-end="url(#a)" fill="none"/>
+  <text x="530" y="203" font-size="10.5" fill="#666">painel</text>
+</svg>
+<figcaption>Figura 1. Serviços, protocolos, zonas de cada instância e onde ficam os dados. S3, SQS e SSM Parameter Store (senha do banco) são serviços regionais, com cópias em várias zonas.</figcaption>
+</figure>
+<p><b>Padrão escolhido: serviço de entrada, fila e trabalhadores.</b> Ler 2 GB, calcular os hashes e gravar os blocos leva dezenas de segundos, e o usuário não precisa esperar por isso. O serviço de entrada só registra o pedido, lista os arquivos da pasta no S3, divide em lotes de 2 arquivos e devolve o número do backup. Os lotes ficam na fila SQS até que um trabalhador os retire. O requisito que justifica o padrão é a disponibilidade: se um trabalhador falhar, o lote continua na fila e é processado pelo outro.</p>
+<p><b>Paralelismo em dois níveis.</b> Os dois trabalhadores retiram lotes diferentes ao mesmo tempo, e dentro de cada um o <code>multiprocessing.Pool</code> processa os arquivos do lote simultaneamente, um arquivo por processo (a t3.micro tem 2 processadores).</p>
+<p><b>Carga mínima.</b> Pasta de 2 GB (43 arquivos, 512 blocos de 4 MB) gerada pelo serviço de entrada direto no S3 (<code>POST /pastas/gerar</code>, <code>entrada/carga.py</code>), com cerca de 30% de blocos repetidos. Gerar na nuvem evita enviar 2 GB pela internet de casa; pastas pequenas do PC podem ser enviadas com <code>enviar-pasta</code>.</p>
+<table>
+<tr><th>Backup de 2 GB (43 arquivos, 22 lotes)</th><th>Tempo medido</th></tr>
+<tr><td>1 instância de trabalho (zona a; trabalhador B desligado)</td><td>29,1 s (backup 3, pasta <code>carga1w</code>)</td></tr>
+<tr><td>2 instâncias de trabalho (zonas a e b)</td><td>16,4 s (backup 1, pasta <code>carga2gb</code>; lotes divididos entre as zonas a e b). Ganho de 1,8× com a segunda instância</td></tr>
+</table>
+
+<h2>3. Serviços</h2>
+<table>
+<tr><th>Serviço</th><th>O que faz</th><th>Dados que possui</th><th>Como é chamado</th><th>Cópias e zonas</th></tr>
+<tr><td>Entrada (<code>entrada/</code>)</td><td>Gera ou recebe pastas, cria o backup, envia os lotes à fila, informa a situação e o painel de espaço economizado</td><td>Tabela <code>backups</code> (RDS); arquivos das pastas (S3, <code>pastas/</code>)</td><td>REST pela internet (HTTP, porta 80)</td><td>1 instância, zona a</td></tr>
+<tr><td>Trabalho (<code>trabalhador/</code>)</td><td>Retira um lote da fila, divide cada arquivo em blocos, calcula o SHA-256, consulta o índice e grava só os blocos novos</td><td>Tabelas <code>blocos</code> (índice), <code>arquivos</code>, <code>manifesto</code> e <code>lotes_concluidos</code> (RDS); blocos (S3, <code>blocos/&lt;hash&gt;</code>)</td><td>Fila SQS (consome mensagens)</td><td>2 instâncias, zonas a e b</td></tr>
+</table>
+<p>O trabalhador só altera na tabela <code>backups</code> a situação para "concluído" quando o último lote termina; a criação e o restante dos dados do backup são do serviço de entrada.</p>
+
+<h2>4. Comunicação</h2>
+<table>
+<tr><th>Chamada</th><th>Prazo de espera</th><th>Tentativas e espera</th><th>Como o efeito duplicado é evitado</th></tr>
+<tr><td>Cliente → entrada <code>POST /backups</code></td><td>3 s para conectar; 30 s para a resposta</td><td>4 tentativas; 0,5 s, 1 s e 2 s entre elas</td><td>Cabeçalho <code>Idempotency-Key</code> gerado uma vez por pedido e repetido em todas as tentativas; coluna com restrição <code>UNIQUE</code>. Chave já existente devolve o mesmo backup (HTTP 200, <code>"repetido": true</code>)</td></tr>
+<tr><td>Cliente → entrada <code>GET /backups/&lt;id&gt;</code>, <code>GET /painel</code></td><td>3 s e 5 s</td><td>4 tentativas; 0,5 / 1 / 2 s</td><td>Leitura: repetir não altera nada</td></tr>
+<tr><td>Cliente → entrada <code>POST /pastas/gerar</code></td><td>3 s; 900 s (gera 2 GB)</td><td>4 tentativas; 0,5 / 1 / 2 s</td><td>Mesmo nome e semente geram os mesmos arquivos: regravar substitui pelo mesmo conteúdo</td></tr>
+<tr><td>Entrada → S3 e SQS (<code>list_objects</code>, <code>send_message_batch</code>)</td><td>3 s conexão; 25 s resposta</td><td>4 tentativas, espera exponencial (modo <i>standard</i> do boto3)</td><td>Lote enviado duas vezes é ignorado pelo trabalhador (abaixo)</td></tr>
+<tr><td>Trabalhador → SQS (<code>receive</code>, <code>delete</code>)</td><td>3 s / 25 s (espera longa de 20 s)</td><td>4 tentativas, exponencial</td><td>A mensagem só é apagada depois de gravar o resultado do lote</td></tr>
+<tr><td>Trabalhador → S3 (<code>get_object</code>, <code>put_object</code>)</td><td>3 s / 25 s</td><td>4 tentativas, exponencial</td><td>O nome do objeto é o próprio hash: regravar um bloco grava o mesmo conteúdo no mesmo lugar</td></tr>
+<tr><td>Trabalhador → RDS</td><td>3 s conexão; 10 s leitura e escrita</td><td>4 tentativas; 0,5 / 1 / 2 s</td><td><code>ja_concluido</code> pula lote já gravado; <code>INSERT IGNORE</code> com chave primária <code>hash</code> em <code>blocos</code>, <code>(backup_id, caminho, ordem)</code> em <code>manifesto</code> e <code>(backup_id, lote)</code> em <code>lotes_concluidos</code></td></tr>
+</table>
+
+<h2>5. Dados e consistência</h2>
+<table>
+<tr><th>Dado</th><th>Onde fica</th><th>Quem escreve</th><th>Quem lê</th><th>Onde está a cópia</th><th>Pode vir desatualizado?</th></tr>
+<tr><td>Índice de blocos já guardados, consultado antes de gravar um bloco</td><td>RDS primário (<code>blocos</code>, chave = hash SHA-256)</td><td>Trabalho</td><td>Trabalho</td><td>Réplica na zona b</td><td><b>Não</b>: lido do primário. Uma leitura atrasada faria o bloco parecer novo e ele seria gravado duas vezes</td></tr>
+<tr><td>Situação do backup logo após o pedido</td><td>RDS primário (<code>backups</code>)</td><td>Entrada; trabalho (conclusão)</td><td>Entrada (<code>GET /backups</code>)</td><td>Réplica na zona b</td><td><b>Não</b>: lida do primário</td></tr>
+<tr><td>Manifesto de cada arquivo e lotes concluídos</td><td>RDS primário (<code>manifesto</code>, <code>arquivos</code>, <code>lotes_concluidos</code>)</td><td>Trabalho</td><td>Trabalho; entrada</td><td>Réplica na zona b</td><td><b>Não</b>: lidos do primário</td></tr>
+<tr><td>Espaço economizado exibido no painel</td><td>RDS réplica</td><td>(derivado de <code>arquivos</code> e <code>blocos</code>)</td><td>Entrada (<code>GET /painel</code>)</td><td>É a cópia</td><td><b>Sim</b>, alguns segundos (atraso da réplica)</td></tr>
+<tr><td>Arquivos das pastas e blocos guardados</td><td>S3 (<code>pastas/</code>, <code>blocos/</code>)</td><td>Entrada (pastas); trabalho (blocos)</td><td>Trabalho</td><td>S3 guarda em 3+ zonas</td><td>Não (S3 tem consistência forte de leitura após escrita)</td></tr>
+<tr><td>Lotes aguardando</td><td>SQS</td><td>Entrada</td><td>Trabalho</td><td>SQS guarda em várias zonas</td><td>Não se aplica</td></tr>
+<tr><td>Senha do banco</td><td>SSM Parameter Store (criptografada)</td><td>Script de implantação</td><td>Entrada e trabalho, pelo papel LabRole</td><td>Serviço gerenciado regional</td><td>Não muda durante a execução</td></tr>
+</table>
+<p><b>Ordem das escritas.</b> Para cada bloco novo, o trabalhador primeiro grava o objeto no S3 e só depois registra o hash no índice. Assim o índice nunca aponta para um bloco que não existe. Se a instância cair entre as duas escritas, o bloco é regravado com o mesmo conteúdo no mesmo lugar, sem efeito.</p>
+<table>
+<tr><th>Resultado medido (pasta <code>carga2gb</code>, 2 GB)</th><th>Blocos lidos</th><th>Novos gravados no S3</th><th>Já existiam</th></tr>
+<tr><td>1º backup</td><td>512</td><td>343</td><td>169 (33% repetidos dentro da pasta)</td></tr>
+<tr><td>2º backup da mesma pasta</td><td>512</td><td>0</td><td>512</td></tr>
+<tr><td colspan="4">Painel (lido da réplica): 4096 MB de arquivos copiados, 1372 MB guardados no S3, 2724 MB (66,5%) economizados.</td></tr>
+</table>
+
+<h2>6. Falhas</h2>
+<table>
+<tr><th>O que falha</th><th>O que o usuário percebe</th><th>O que a arquitetura faz com o pedido</th></tr>
+<tr><td>Instância de trabalho encerrada com lote em andamento</td><td>O backup demora um pouco mais</td><td>A mensagem não foi apagada; após o tempo de invisibilidade (120 s) volta à fila e o outro trabalhador refaz o lote. Blocos já gravados estão no índice e não são gravados de novo</td></tr>
+<tr><td>Uma zona inteira (a ou b)</td><td>Backups mais lentos</td><td>O trabalhador da outra zona continua consumindo a fila</td></tr>
+<tr><td>Resposta do pedido perdida na rede</td><td>Nada: o cliente tenta de novo</td><td>Mesma chave de idempotência; o servidor devolve o backup existente</td></tr>
+<tr><td>Serviço do trabalhador trava ou cai</td><td>Nada perceptível</td><td><code>systemd</code> reinicia o processo em 5 s (<code>Restart=always</code>)</td></tr>
+<tr><td>Instância de entrada</td><td>Novos pedidos falham</td><td>Lotes já na fila continuam sendo processados; o script recria a instância</td></tr>
+<tr><td>Réplica do banco</td><td>Painel indisponível</td><td>Backups continuam: índice e situação vêm do primário</td></tr>
+</table>
+<h3>Teste de falha medido</h3>
+<table>
+<tr><th>Registro</th><th>Valor</th></tr>
+<tr><td>Pedido do backup 4 (pasta <code>falha</code>, 2 GB, 43 arquivos, 22 lotes)</td><td>18:21:12</td></tr>
+<tr><td>Trabalhador A encerrado com o lote 14 em andamento (<code>i-0e88ddf67c54156b2</code>, us-east-1a)</td><td>18:21:27</td></tr>
+<tr><td>Lote 14 refeito e backup concluído pelo trabalhador B (<code>i-01758e2be27585745</code>, us-east-1b)</td><td>18:23:29</td></tr>
+<tr><td><b>Tempo de recuperação</b> (falha → conclusão)</td><td><b>122 s</b> (backup completo em 135,6 s, contra 16,4 s sem falha)</td></tr>
+<tr><td>Arquivos copiados / blocos duplicados</td><td>43 de 43 / 0 (512 blocos lidos: 346 novos, 166 já existiam; 22 de 22 lotes)</td></tr>
+<tr><td>Recriação do trabalhador A</td><td>Mesmo script <code>implantar.sh</code>: nova instância <code>i-0a167d67302698c80</code> na zona a</td></tr>
+</table>
+<p class="nota">Recuperação esperada ≈ tempo restante de invisibilidade do lote interrompido (até 120 s) + reprocessamento do lote (poucos segundos). Os 120 s foram escolhidos com folga sobre a duração de um lote de 2 arquivos (2 a 3 s medidos).</p>
+
+<h2>7. Custo</h2>
+<p>Estimativa na AWS Pricing Calculator, região us-east-1, 730 h/mês, On-Demand: <span style="word-break:break-all">https://calculator.aws/#/estimate?id=870f346f339d048764796ed7fe7bf054d36c4c3f</span></p>
+<table>
+<tr><th>Recurso</th><th>Configuração</th><th>US$/mês</th></tr>
+<tr><td>Amazon RDS for MySQL</td><td>2 × db.t3.micro Single-AZ (primário + réplica), 20 GB gp2 cada</td><td><b>29,42</b></td></tr>
+<tr><td>Amazon EC2</td><td>3 × t3.micro (1 entrada + 2 trabalhadores), disco de 8 GB</td><td>24,70</td></tr>
+<tr><td>IPv4 públicos</td><td>3 endereços em uso</td><td>10,95</td></tr>
+<tr><td>Amazon SQS</td><td>1 milhão de requisições</td><td>0,40</td></tr>
+<tr><td>Amazon S3</td><td>1 GB Standard, 20 mil requisições</td><td>0,08</td></tr>
+<tr><td><b>Total</b></td><td></td><td><b>65,55</b></td></tr>
+</table>
+<p><b>Item mais caro:</b> o RDS (45% do total), por serem duas instâncias. <b>Redução proposta:</b> manter só o primário com backup diário economiza cerca de US$ 14,70/mês, aceitando que o painel leia do primário e que a queda da zona do banco interrompa o sistema até a restauração. Com volumes reais, o S3 passaria a pesar (US$ 0,023 por GB/mês): nos testes, 4 GB copiados ocuparam só 1,34 GB, e é a deduplicação que segura esse custo.</p>
+
+<h2>8. Alternativas descartadas</h2>
+<table>
+<tr><th>Decisão</th><th>Alternativa descartada</th><th>Motivo do descarte</th></tr>
+<tr><td>Fila SQS entre entrada e trabalho</td><td>Chamada REST direta da entrada ao trabalhador</td><td>Se o trabalhador falhasse, o backup se perderia, e o usuário ficaria esperando o processamento terminar</td></tr>
+<tr><td>Índice de blocos no RDS, com o hash como chave primária</td><td>Verificar a existência do bloco no próprio S3 (<code>head_object</code>)</td><td>Dois trabalhadores podiam ver o bloco como ausente ao mesmo tempo, e o S3 não dá uma restrição de unicidade nem a contagem do que é de cada backup; a chave primária no banco resolve as duas coisas</td></tr>
+<tr><td>Blocos de tamanho fixo (4 MB)</td><td>Blocos de tamanho variável (<i>content-defined chunking</i>)</td><td>Detecta mais repetição quando um arquivo ganha bytes no meio, mas é mais complexo; para a carga do trabalho o tamanho fixo basta</td></tr>
+<tr><td>Carga de 2 GB gerada pela entrada direto no S3</td><td>Enviar a pasta de 2 GB do PC pela internet</td><td>Levaria muitos minutos a cada teste e dependeria da conexão de casa; o envio do PC continua disponível para pastas pequenas</td></tr>
+<tr><td>Réplica de leitura no RDS</td><td>RDS Multi-AZ</td><td>A cópia em espera do Multi-AZ não aceita leituras; com a réplica o painel sai do primário e a diferença primário × réplica fica demonstrável</td></tr>
+<tr><td>Uma instância de entrada, sem balanceador</td><td>Duas instâncias de entrada atrás de um Application Load Balancer</td><td>O ALB custa cerca de US$ 22/mês e consome o crédito do Learner Lab; a tolerância a falhas é atendida pelos dois trabalhadores consumindo a mesma fila</td></tr>
+<tr><td>Lotes de 2 arquivos por mensagem</td><td>Uma mensagem por backup inteiro</td><td>Com uma mensagem só, apenas um trabalhador processaria o backup e a falha obrigaria a refazer os 2 GB</td></tr>
+</table>
+
+<h2>9. Uso de IA</h2>
+<p>Ferramenta: Claude. Usado como apoio para escrever e corrigir o código dos serviços, scripts de implantação e remoção e um primeiro rascunho deste documento, revisado pela equipe. Decisões da arquitetura foram discutidas e validadas pela equipe.</p>
+
+</body>
+</html>
