@@ -19,6 +19,8 @@ import sys
 import time
 from multiprocessing import Pool
 
+import pymysql
+
 import config
 
 BLOCO = 4 * 1024 * 1024  # 4 MB
@@ -40,9 +42,24 @@ def _iniciar_processo():
     _s3 = config.cliente_aws("s3")
 
 
-def processar_arquivo(tarefa):
-    """Executado por um processo do Pool: um arquivo inteiro.
-    Devolve quantos blocos o arquivo tem e quantos eram novos."""
+def processar_arquivo(tarefa, tentativas=4):
+    """Executado por um processo do Pool: um arquivo inteiro, com novas tentativas.
+    Dois processos gravando o mesmo bloco ao mesmo tempo podem gerar um conflito
+    de travas no MySQL (deadlock, erro 1213, ou espera de trava, 1205). Nesse caso
+    o arquivo é refeito: tudo é idempotente (INSERT IGNORE e o hash como nome no S3)."""
+    for tentativa in range(tentativas):
+        try:
+            return _processar_arquivo(tarefa)
+        except pymysql.err.OperationalError as erro:
+            if erro.args[0] not in (1213, 1205) or tentativa == tentativas - 1:
+                raise
+            log.warning(f"{INSTANCIA} conflito de trava no banco ({erro.args[0]}); "
+                        f"refazendo {tarefa[1]} em {0.5 * 2 ** tentativa}s")
+            time.sleep(0.5 * 2 ** tentativa)
+
+
+def _processar_arquivo(tarefa):
+    """Um arquivo inteiro: devolve quantos blocos ele tem e quantos eram novos."""
     backup_id, chave, tamanho = tarefa
     corpo = _s3.get_object(Bucket=config.BUCKET, Key=chave)["Body"]
     caminho = chave.split("/", 2)[-1]  # tira o "pastas/" do começo
@@ -140,10 +157,23 @@ def main():
                 r = sqs.receive_message(QueueUrl=config.FILA_URL,
                                         MaxNumberOfMessages=1, WaitTimeSeconds=20)
                 for m in r.get("Messages", []):
-                    tratar_mensagem(sqs, pool, m)
+                    try:
+                        tratar_mensagem(sqs, pool, m)
+                    except Exception:
+                        # Erro no processamento (a instância continua viva): não apaga a
+                        # mensagem e a devolve à fila na hora (invisibilidade 0), em vez de
+                        # esperar os 120 s. Se a instância MORRER, ninguém faz isto e a
+                        # mensagem volta sozinha depois dos 120 s.
+                        log.exception(f"{INSTANCIA} erro no lote; devolvendo a mensagem à fila")
+                        try:
+                            sqs.change_message_visibility(QueueUrl=config.FILA_URL,
+                                                          ReceiptHandle=m["ReceiptHandle"],
+                                                          VisibilityTimeout=0)
+                        except Exception:
+                            log.exception(f"{INSTANCIA} não consegui devolver; volta em 120 s")
+                        time.sleep(2)
             except Exception:
-                # Não apaga a mensagem: ela volta para a fila e é tentada de novo.
-                log.exception(f"{INSTANCIA} erro; a mensagem voltará para a fila")
+                log.exception(f"{INSTANCIA} erro ao ler a fila; tentando de novo")
                 time.sleep(2)
 
 
