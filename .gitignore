@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Credenciais e configuração local (nunca versionar)
+.env
+*.pem
+*.key
+credentials
+config.local.*
+
+# Dados gerados
+gerador/saida/
+*.zip
+
+# Sistema
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Arquivo temporário do implantar.sh
+infra/.user-data-*.tmp
