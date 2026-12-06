@@ -54,7 +54,7 @@ def gerar_carga(args):
           f"({args.mb} MB, {int(args.repetido * 100)}% de blocos repetidos) direto no S3...")
     # prazo: 3 s para conectar, 15 min para a resposta (gerar 2 GB demora)
     r = chamar("POST", f"{args.url}/pastas/gerar", timeout=(3, 900),
-               json={"nome": args.nome, "mb": args.mb, "repetido": args.repetido})
+               json={"nome": args.nome, "mb": args.mb, "repetido": args.repetido, "semente": args.semente})
     print(f"[{agora()}] HTTP {r.status_code}: {r.text.strip()}")
 
 
@@ -131,6 +131,7 @@ def main():
     g.add_argument("--nome", default="carga2gb")
     g.add_argument("--mb", type=int, default=2048)
     g.add_argument("--repetido", type=float, default=0.3)
+    g.add_argument("--semente", type=int, default=7, help="outra semente = outros arquivos")
     g.set_defaults(func=gerar_carga)
 
     e = sub.add_parser("enviar-pasta", help="envia uma pasta pequena do PC")
