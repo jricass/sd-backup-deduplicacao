@@ -27,7 +27,7 @@
 
 <h1>Cópia de segurança com deduplicação na nuvem</h1>
 <div class="sub">Sistemas Distribuídos e Paralelos · CESUPA 2026.2 · Prof. Fábio Araújo · Tema E<br>
-Equipe: João Ricardo Silva de Almeida, Felipe Gabriel Souza Liborio e Gabriel Coelho Goes<br>Repositório: https://github.com/jricass/sd-backup-deduplicacao</div>
+Equipe: João Ricardo Silva de Almeida, Felipe Gabriel Souza Liborio, Gabriel Coelho Goes e Andrey de Matos Gonçalves<br>Repositório: https://github.com/jricass/sd-backup-deduplicacao</div>
 
 <h2>1. Tema</h2>
 <p><b>O que o sistema faz.</b> Recebe pastas de arquivos para cópia de segurança e guarda no Amazon S3 só os blocos que ainda não existem. Cada arquivo é lido em blocos de 4 MB; cada bloco é identificado pelo seu hash SHA-256. Se o hash já está no índice de blocos, o bloco não é gravado de novo. Para cada arquivo fica registrado o manifesto (a lista ordenada dos hashes), que permite remontá-lo.</p>
