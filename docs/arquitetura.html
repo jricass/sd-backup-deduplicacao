@@ -118,7 +118,7 @@ Equipe: João Ricardo Silva de Almeida, Felipe Gabriel Souza Liborio e Gabriel C
 <tr><td>Entrada → S3 e SQS (<code>list_objects</code>, <code>send_message_batch</code>)</td><td>3 s conexão; 25 s resposta</td><td>4 tentativas, espera exponencial (modo <i>standard</i> do boto3)</td><td>Lote enviado duas vezes é ignorado pelo trabalhador (abaixo)</td></tr>
 <tr><td>Trabalhador → SQS (<code>receive</code>, <code>delete</code>)</td><td>3 s / 25 s (espera longa de 20 s)</td><td>4 tentativas, exponencial</td><td>A mensagem só é apagada depois de gravar o resultado do lote</td></tr>
 <tr><td>Trabalhador → S3 (<code>get_object</code>, <code>put_object</code>)</td><td>3 s / 25 s</td><td>4 tentativas, exponencial</td><td>O nome do objeto é o próprio hash: regravar um bloco grava o mesmo conteúdo no mesmo lugar</td></tr>
-<tr><td>Trabalhador → RDS</td><td>3 s conexão; 10 s leitura e escrita</td><td>4 tentativas; 0,5 / 1 / 2 s</td><td><code>ja_concluido</code> pula lote já gravado; <code>INSERT IGNORE</code> com chave primária <code>hash</code> em <code>blocos</code>, <code>(backup_id, caminho, ordem)</code> em <code>manifesto</code> e <code>(backup_id, lote)</code> em <code>lotes_concluidos</code></td></tr>
+<tr><td>Trabalhador → RDS</td><td>3 s conexão; 10 s leitura e escrita</td><td>4 tentativas; 0,5 / 1 / 2 s</td><td><code>ja_concluido</code> pula lote já gravado; <code>INSERT IGNORE</code> com chave primária <code>hash</code> em <code>blocos</code>, <code>(backup_id, caminho, ordem)</code> em <code>manifesto</code> e <code>(backup_id, lote)</code> em <code>lotes_concluidos</code>. Conflito de trava no MySQL (erros 1213 e 1205, dois processos gravando o mesmo bloco) refaz o arquivo, até 4 tentativas com 0,5 / 1 / 2 s</td></tr>
 </table>
 
 <h2>5. Dados e consistência</h2>
@@ -146,6 +146,7 @@ Equipe: João Ricardo Silva de Almeida, Felipe Gabriel Souza Liborio e Gabriel C
 <tr><td>Instância de trabalho encerrada com lote em andamento</td><td>O backup demora um pouco mais</td><td>A mensagem não foi apagada; após o tempo de invisibilidade (120 s) volta à fila e o outro trabalhador refaz o lote. Blocos já gravados estão no índice e não são gravados de novo</td></tr>
 <tr><td>Uma zona inteira (a ou b)</td><td>Backups mais lentos</td><td>O trabalhador da outra zona continua consumindo a fila</td></tr>
 <tr><td>Resposta do pedido perdida na rede</td><td>Nada: o cliente tenta de novo</td><td>Mesma chave de idempotência; o servidor devolve o backup existente</td></tr>
+<tr><td>Erro ao processar um lote, com a instância viva (banco ou S3 indisponível por instantes)</td><td>Nada perceptível</td><td>A mensagem não é apagada e é devolvida à fila na hora (invisibilidade 0); o lote é refeito em seguida</td></tr>
 <tr><td>Serviço do trabalhador trava ou cai</td><td>Nada perceptível</td><td><code>systemd</code> reinicia o processo em 5 s (<code>Restart=always</code>)</td></tr>
 <tr><td>Instância de entrada</td><td>Novos pedidos falham</td><td>Lotes já na fila continuam sendo processados; o script recria a instância</td></tr>
 <tr><td>Réplica do banco</td><td>Painel indisponível</td><td>Backups continuam: índice e situação vêm do primário</td></tr>
